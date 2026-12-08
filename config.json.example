@@ -1,0 +1,34 @@
+{
+  "vinted": {
+    "url": "https://www.vinted.at/catalog?search_text=nintendo%203ds%20xl&time=1756217875&catalog[]=3025&page=1&video_game_platform_ids[]=1265&price_to=110&currency=EUR&order=newest_first&brand_ids[]=77600",
+    "check_interval_seconds": 60,
+    "max_retries": 3,
+    "timeout_seconds": 30
+  },
+  "telegram": {
+    "bot_token": "YOUR_BOT_TOKEN_HERE",
+    "chat_id": "YOUR_CHAT_ID_HERE",
+    "notification_format": "🎮 New Nintendo 3DS XL listing found!\n\n💰 Price: {price}\n📍 Location: {location}\n🔗 Link: {url}\n\n⏰ Found at: {timestamp}"
+  },
+  "logging": {
+    "level": "INFO",
+    "file": "logs/vinted_bot.log",
+    "max_file_size_mb": 10,
+    "backup_count": 5
+  },
+  "scraping": {
+    "use_playwright": false,
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "headers": {
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+      "Accept-Language": "en-US,en;q=0.5",
+      "Accept-Encoding": "gzip, deflate",
+      "Connection": "keep-alive",
+      "Upgrade-Insecure-Requests": "1"
+    }
+  },
+  "data": {
+    "seen_listings_file": "data/seen_listings.json",
+    "max_seen_listings": 1000
+  }
+}
