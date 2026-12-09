@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 from bs4 import BeautifulSoup
 import pytest
 from src.listing_tracker import ListingTracker
-from src.scraper import VintedListing, VintedScraper
+from src.scraper import VintedListing, VintedScraper, CollectionError
 from src.telegram_notifier import TelegramNotifier
 from src.bot import VintedBot
 
@@ -77,12 +77,89 @@ def test_plain_text_notification_and_redacted_errors(caplog):
         assert "parse_mode" not in post.call_args.kwargs["json"]
 
 
-def test_empty_page_parser_returns_empty_instead_of_name_error():
+def test_unrecognized_html_is_not_reported_as_a_successful_empty_catalog():
     scraper = VintedScraper.__new__(VintedScraper)
     scraper.logger = Mock()
-    assert (
+    scraper.config = SimpleNamespace(empty_state_selector=".empty-state")
+    with pytest.raises(CollectionError):
         scraper._parse_listings_from_html(
             BeautifulSoup("<div>No listings</div>", "html.parser")
         )
+
+
+def test_explicit_empty_catalog_does_not_stop_continuous_monitoring():
+    scraper = VintedScraper.__new__(VintedScraper)
+    scraper.logger = Mock()
+    scraper.config = SimpleNamespace(empty_state_selector=".empty-state")
+    assert (
+        scraper._parse_listings_from_html(
+            BeautifulSoup('<div class="empty-state">No results</div>', "html.parser")
+        )
         == []
     )
+    bot = VintedBot.__new__(VintedBot)
+    bot.running = True
+    bot.logger = Mock()
+    bot.scraper = Mock()
+    bot.notifier = Mock()
+    bot.tracker = Mock()
+    bot.scraper.scrape_listings.return_value = []
+    bot.tracker.get_stats.return_value = {"total_seen": 0}
+    cycles = []
+
+    def wait():
+        cycles.append(1)
+        if len(cycles) == 7:
+            bot.running = False
+
+    bot._wait_for_next_cycle = wait
+    with patch("src.bot.time.sleep"):
+        bot._main_loop()
+    assert bot.scraper.scrape_listings.call_count == 7
+    bot.notifier.send_error_message.assert_not_called()
+
+
+def test_positive_parser_uses_configured_host_and_rejects_external_links():
+    scraper = VintedScraper.__new__(VintedScraper)
+    scraper.logger = Mock()
+    scraper.config = SimpleNamespace(vinted_url="https://www.vinted.fr/catalog")
+    html = '<div data-testid="item" data-item-id="42"><a href="/items/42"><h3>Book</h3></a><span class="price">€ 12</span></div>'
+    items = scraper._parse_listings_from_html(BeautifulSoup(html, "html.parser"))
+    assert len(items) == 1 and items[0].url == "https://www.vinted.fr/items/42"
+    assert items[0].title == "Book" and items[0].price == "€ 12"
+    assert items[0].location == ""
+    external = BeautifulSoup(
+        html.replace("/items/42", "https://outside.example/items/42"), "html.parser"
+    )
+    with pytest.raises(CollectionError):
+        scraper._parse_listings_from_html(external)
+
+
+def test_http_collection_accepts_a_small_but_explicit_empty_response():
+    scraper = VintedScraper.__new__(VintedScraper)
+    scraper.logger = Mock()
+    scraper.config = SimpleNamespace(
+        vinted_url="https://www.vinted.fr/catalog",
+        max_retries=1,
+        timeout_seconds=1,
+        empty_state_selector=".empty-state",
+    )
+    response = Mock()
+    response.content = b'<div class="empty-state">No results</div>'
+    scraper.session = Mock()
+    scraper.session.get.return_value = response
+    assert scraper._scrape_with_requests() == []
+
+
+def test_http_failure_is_distinct_from_a_successful_empty_result():
+    import requests
+
+    scraper = VintedScraper.__new__(VintedScraper)
+    scraper.logger = Mock()
+    scraper.config = SimpleNamespace(
+        vinted_url="https://www.vinted.fr/catalog", max_retries=1, timeout_seconds=1
+    )
+    scraper.session = Mock()
+    scraper.session.get.side_effect = requests.ConnectionError("Offline test")
+    with pytest.raises(CollectionError):
+        scraper._scrape_with_requests()

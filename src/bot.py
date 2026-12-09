@@ -129,8 +129,8 @@ class VintedBot:
                 current_listings = self.scraper.scrape_listings()
 
                 if not current_listings:
-                    self.logger.warning("No listings found in this cycle")
-                    consecutive_errors += 1
+                    self.logger.info("Catalog is empty; polling will continue")
+                    consecutive_errors = 0
                 else:
                     # Detect new listings
                     new_listings = self.tracker.detect_new_listings(current_listings)
@@ -209,8 +209,8 @@ class VintedBot:
 
             current_listings = self.scraper.scrape_listings()
             if not current_listings:
-                self.logger.warning("No listings found")
-                return False
+                self.logger.info("Catalog is empty; collection succeeded")
+                return True
 
             new_listings = self.tracker.detect_new_listings(current_listings)
 

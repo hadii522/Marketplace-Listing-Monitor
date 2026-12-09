@@ -12,6 +12,10 @@ import re
 from datetime import datetime
 
 
+class CollectionError(RuntimeError):
+    """A failed request or unrecognized page must not be confused with an empty catalog."""
+
+
 class VintedListing:
     """Represents a Vinted listing"""
 
@@ -75,14 +79,14 @@ class VintedScraper:
         self._last_session_refresh = time.time()
 
     def _refresh_session_if_needed(self):
-        """Refresh session periodically to avoid rate limiting"""
+        """Renew pooled HTTP connections periodically"""
         current_time = time.time()
         # Refresh session every 5 minutes or if it's the first request
         if (
             not hasattr(self, "_last_session_refresh")
             or (current_time - self._last_session_refresh) > 300
         ):
-            self.logger.info("Refreshing session to avoid rate limiting")
+            self.logger.info("Renewing pooled HTTP connections")
             self.session.close()
             self.session = requests.Session()
             self._setup_session()
@@ -95,7 +99,7 @@ class VintedScraper:
             self.logger.info(
                 f"Starting scrape_listings - URL: {self.config.vinted_url}"
             )
-            # Refresh session periodically to avoid rate limiting
+            # Renew pooled HTTP connections periodically
             self._refresh_session_if_needed()
 
             if self.config.use_playwright:
@@ -106,7 +110,7 @@ class VintedScraper:
                 return self._scrape_with_requests()
         except Exception as e:
             self.logger.error(f"Error scraping listings: {e}")
-            return []
+            raise CollectionError("Listing collection failed") from e
 
     def _scrape_with_requests(self) -> List[VintedListing]:
         """Scrape using requests and BeautifulSoup"""
@@ -118,7 +122,7 @@ class VintedScraper:
                     f"Scraping attempt {attempt + 1}/{self.config.max_retries}"
                 )
 
-                # Add random delay to avoid being detected as a bot
+                # Back off between failed requests
                 if attempt > 0:
                     delay = 2**attempt + (
                         attempt * 0.5
@@ -131,32 +135,12 @@ class VintedScraper:
                 )
                 response.raise_for_status()
 
-                # Check if we got a valid response
-                if len(response.content) < 1000:  # Suspiciously small response
-                    self.logger.warning(
-                        f"Received suspiciously small response ({len(response.content)} bytes)"
-                    )
-                    continue
-
                 soup = BeautifulSoup(response.content, "html.parser")
                 self.logger.info(
                     f"Parsed HTML content, length: {len(response.content)} bytes"
                 )
                 listings = self._parse_listings_from_html(soup)
-
-                if listings:
-                    self.logger.info(f"Successfully scraped {len(listings)} listings")
-                    break
-                else:
-                    self.logger.warning("No listings found in HTML")
-                    # Log some debug info about the HTML
-                    self.logger.debug(
-                        f"HTML content preview: {response.content[:500]}..."
-                    )
-                    # If no listings found, try refreshing session for next attempt
-                    if attempt < self.config.max_retries - 1:
-                        self.logger.info("Refreshing session for next attempt")
-                        self._refresh_session_if_needed()
+                return listings
 
             except requests.RequestException as e:
                 self.logger.warning(f"Request failed (attempt {attempt + 1}): {e}")
@@ -166,7 +150,7 @@ class VintedScraper:
                 else:
                     self.logger.error("All scraping attempts failed")
 
-        return listings
+        raise CollectionError("Collection attempts exhausted; no valid response")
 
     def _parse_listings_from_html(self, soup: BeautifulSoup) -> List[VintedListing]:
         """Parse listings from HTML soup"""
@@ -200,7 +184,16 @@ class VintedScraper:
                 self.logger.info(
                     f"  Div {i}: classes={classes}, data-testid='{data_testid}'"
                 )
-            return listings
+            selector = getattr(
+                self.config,
+                "empty_state_selector",
+                '[data-testid="search-empty-state"], .empty-state',
+            )
+            if selector and soup.select_one(selector):
+                return []
+            raise CollectionError(
+                "Unrecognized catalog HTML; no listing cards or explicit empty state"
+            )
 
         for item in items:
             try:
@@ -211,6 +204,8 @@ class VintedScraper:
                 self.logger.warning(f"Error parsing item: {e}")
                 continue
 
+        if not listings:
+            raise CollectionError("Listing cards were found but none could be parsed")
         return listings
 
     def _extract_listing_from_item(self, item) -> Optional[VintedListing]:
@@ -278,10 +273,16 @@ class VintedScraper:
             # Extract URL
             link_elem = item.find("a", href=True)
             if link_elem:
-                url = urljoin("https://www.vinted.at", link_elem["href"])
+                url = urljoin(self.config.vinted_url, link_elem["href"])
             else:
-                url = f"https://www.vinted.at/items/{listing_id}"
+                url = urljoin(self.config.vinted_url, f"/items/{listing_id}")
 
+            parsed = urlparse(url)
+            if (
+                parsed.scheme not in ("http", "https")
+                or parsed.netloc != urlparse(self.config.vinted_url).netloc
+            ):
+                return None
             # Extract location - try multiple approaches
             location = ""
 
@@ -289,26 +290,6 @@ class VintedScraper:
             location_elem = item.find(class_=re.compile(r"location|city|place|address"))
             if location_elem:
                 location = location_elem.get_text(strip=True)
-
-            # Method 2: Look for text patterns that might indicate location
-            if not location:
-                all_text = item.get_text()
-                # Look for common location patterns (this is a basic approach)
-                location_patterns = [
-                    r"[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*",  # City names
-                ]
-                for pattern in location_patterns:
-                    matches = re.findall(pattern, all_text)
-                    if matches:
-                        # Filter out common non-location words
-                        filtered_matches = [
-                            m
-                            for m in matches
-                            if m not in ["Nintendo", "Console", "Game", "Accessory"]
-                        ]
-                        if filtered_matches:
-                            location = filtered_matches[0]
-                            break
 
             # Extract image URL
             img_elem = item.find("img")
@@ -370,5 +351,6 @@ class VintedScraper:
                 self.logger.error(f"Playwright scraping failed: {e}")
                 if "browser" in locals():
                     browser.close()
+                raise CollectionError("Browser collection failed") from e
 
         return listings

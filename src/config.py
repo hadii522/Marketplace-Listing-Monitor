@@ -137,3 +137,9 @@ class Config:
         # Create data directory
         data_dir = Path(self.seen_listings_file).parent
         data_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def empty_state_selector(self):
+        return self._config.get("scraping", {}).get(
+            "empty_state_selector", '[data-testid="search-empty-state"], .empty-state'
+        )

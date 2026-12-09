@@ -37,6 +37,10 @@ Data comes from the configured listing page. Successful deliveries are stored lo
 
 ## Verification and limits
 
-Six offline tests cover retry after notification failure, persistence across restarts, duplicate handling, corrupt state, notification error redaction and empty-page parsing. No Telegram messages or live marketplace requests were made during release verification. Marketplace markup, anti-automation rules and account access can change; verify permitted access and current parsing before unattended use. No bypass of site restrictions is provided or promised.
+Ten offline tests cover retry after notification failure, persistence across restarts, duplicate handling, corrupt state, notification error redaction and empty-page parsing. No Telegram messages or live marketplace requests were made during release verification. Marketplace markup, anti-automation rules and account access can change; verify permitted access and current parsing before unattended use. No bypass of site restrictions is provided or promised.
 
 See [the engineering log](docs/ENGINEERING_LOG.md). Author: Aizaz Haider Goraya.
+
+## Collection outcomes
+
+An explicitly recognized empty catalog keeps polling; request failures and unrecognized HTML raise collection errors. Configure `scraping.empty_state_selector` for the permitted source markup. Unknown HTML is never silently counted as successful empty data. Listing links are derived from the configured source host and cross-host links are rejected. Positive parser and seven-idle-cycle regression cases are included.
